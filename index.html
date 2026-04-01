@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bob the Painter</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%; height: 100%;
+      background: #080c10;
+      color: #fff;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #game {
+      transform-origin: center center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    #hud {
+      display: flex;
+      justify-content: space-between;
+      padding: 0 2px 10px;
+      font-size: 12px;
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+      color: #8899aa;
+    }
+
+    #hud .v {
+      color: #00d4ff;
+      text-shadow: 0 0 8px rgba(0,212,255,.55);
+    }
+
+    #wrap { position: relative; }
+
+    canvas { display: block; }
+
+    #bar { background: #0a1520; }
+    #barFill {
+      height: 3px;
+      background: #00d4ff;
+      box-shadow: 0 0 7px #00d4ff;
+      width: 0;
+      transition: width 80ms linear;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(8, 12, 16, 0.90);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+    }
+    .overlay.off { display: none; }
+
+    .overlay h2 {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 7px;
+      text-transform: uppercase;
+      color: #ffffff;
+    }
+
+    .overlay .sub {
+      font-size: 14px;
+      color: #00d4ff;
+      letter-spacing: 2px;
+      text-shadow: 0 0 10px rgba(0,212,255,.55);
+    }
+
+    .overlay button {
+      background: transparent;
+      border: 1.5px solid #00d4ff;
+      color: #00d4ff;
+      padding: 9px 30px;
+      font-size: 11px;
+      letter-spacing: 3.5px;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: 0 0 16px rgba(0,212,255,.18);
+      transition: background .18s, color .18s;
+    }
+    .overlay button:hover {
+      background: #00d4ff;
+      color: #080c10;
+    }
+
+    #title {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 5px;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      color: #ffffff;
+      text-shadow:
+        0 0 12px rgba(0,212,255,0.70),
+        0 0 30px rgba(0,212,255,0.30);
+    }
+    #title span {
+      color: #00d4ff;
+      font-style: italic;
+      text-shadow:
+        0 0 10px rgba(0,212,255,0.90),
+        0 0 28px rgba(0,212,255,0.50);
+    }
+
+    #wrap {
+      border: 1.5px solid #1e3f55;
+      box-shadow:
+        0 0 0 1px #0a1e2a,
+        0 0 18px rgba(0,212,255,0.18),
+        0 0 40px rgba(0,212,255,0.07),
+        inset 0 0 12px rgba(0,0,0,0.6);
+    }
+
+    #hint {
+      margin-top: 10px;
+      font-size: 10px;
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+      color: #2a4455;
+    }
+  </style>
+</head>
+<body>
+
+<div id="game">
+  <div id="title">Bob <span>the Painter</span></div>
+  <div id="hud">
+    <span>Level&nbsp;<span class="v" id="lvlEl">1</span></span>
+    <span>Painted&nbsp;<span class="v" id="pctEl">0%</span></span>
+    <span>Target&nbsp;<span class="v" id="tgtEl">70%</span></span>
+    <span>Lives&nbsp;<span class="v" id="livesEl">—</span></span>
+  </div>
+
+  <div id="wrap">
+    <canvas id="c"></canvas>
+    <div id="bar"><div id="barFill"></div></div>
+
+    <div id="lifePanel" class="overlay off">
+      <h2>Life Lost</h2>
+      <p class="sub" id="lifeTxt"></p>
+      <button id="retryBtn">Try Again</button>
+    </div>
+
+    <div id="goPanel" class="overlay off">
+      <h2>Game Over</h2>
+      <p class="sub" id="goTxt"></p>
+      <button id="restartBtn">Restart</button>
+    </div>
+
+    <div id="lcPanel" class="overlay off">
+      <h2>Level Complete</h2>
+      <p class="sub" id="lcTxt"></p>
+      <button id="nextBtn">Next Level</button>
+    </div>
+  </div>
+
+  <div id="hint">Arrow keys or WASD to move</div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ── Config ─────────────────────────────────────────────────────────
+  const MAX_COLS = 24, MAX_ROWS = 18;
+  const TILE = 30; // fixed logical tile size — viewport scaling handled by CSS
+
+  // Scale #game to fill the viewport, preserving aspect ratio
+  const gameEl = document.getElementById('game');
+  function rescale() {
+    // Logical size of the game container (max grid + UI chrome)
+    const logW = MAX_COLS * TILE;
+    const logH = MAX_ROWS * TILE + 120; // 120px for title + hud + bar + hint
+    const scale = Math.min(window.innerWidth / logW, window.innerHeight / logH);
+    gameEl.style.transform = 'scale(' + scale + ')';
+  }
+  window.addEventListener('resize', rescale);
+
+  // Grid dims grow with level: level 1 = 20×15, level 10 = 24×18
+  function levelDims(lvl) {
+    const t = (lvl - 1) / 9;
+    return {
+      cols: Math.round(20 + t * 4),
+      rows: Math.round(15 + t * 3),
+    };
+  }
+
+  let COLS, ROWS, CW, CH;
+
+  function applyDims(lvl) {
+    const d = levelDims(lvl);
+    COLS = d.cols; ROWS = d.rows;
+    CW = COLS * TILE; CH = ROWS * TILE;
+    canvas.width  = CW;
+    canvas.height = CH;
+    document.getElementById('title').style.width = CW + 'px';
+    document.getElementById('hud').style.width   = CW + 'px';
+    document.getElementById('bar').style.width   = CW + 'px';
+  }
+
+  const canvas = document.getElementById('c');
+  const ctx    = canvas.getContext('2d');
+  // Initial dims (level 1) so canvas exists before first startLevel
+  applyDims(1);
+
+  const EMPTY    = 0;
+  const PAINTED  = 1;
+  const OBSTACLE = 2;
+
+  const DIRS = [[1,0],[-1,0],[0,1],[0,-1]];
+
+  // ── Game state ─────────────────────────────────────────────────────
+  let G, SD, px, py, currentLevel, painted, total, phase, animT = 0;
+  let lives = 0;
+  // G = tile state (EMPTY/PAINTED/OBSTACLE), SD = stroke direction index per tile
+  // phase: 'play' | 'over' | 'done' | 'life'
+  let dir       = [1, 0];  // current movement direction
+  let inputQueue = [];      // FIFO of buffered directions
+  let lastTick  = 0;
+
+  function tickMs(lvl) {
+    // Level 1 = 320ms, Level 10 = 95ms
+    return Math.max(95, 320 - (lvl - 1) * 25);
+  }
+
+  // Target: 50% at level 1, 80% at level 10
+  function levelTarget(lvl) {
+    return 0.50 + (lvl - 1) * (0.30 / 9);
+  }
+
+  // ── Grid generation ────────────────────────────────────────────────
+  function flatIdx(x, y) { return y * COLS + x; }
+
+  function allConnected(g, sx, sy) {
+    let need = 0;
+    for (let i = 0; i < g.length; i++) if (g[i] !== OBSTACLE) need++;
+
+    const vis = new Uint8Array(COLS * ROWS);
+    const q = [flatIdx(sx, sy)];
+    vis[q[0]] = 1;
+    let cnt = 1, head = 0;
+    while (head < q.length) {
+      const i = q[head++];
+      const x = i % COLS, y = i / COLS | 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+        if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) continue;
+        const ni = flatIdx(nx, ny);
+        if (!vis[ni] && g[ni] !== OBSTACLE) { vis[ni] = 1; cnt++; q.push(ni); }
+      }
+    }
+    return cnt === need;
+  }
+
+  function buildGrid(level) {
+    const obRatio = 0.05 + (level - 1) * (0.45 / 9);
+    const target  = Math.floor(COLS * ROWS * obRatio);
+    const g = new Uint8Array(COLS * ROWS); // all EMPTY
+
+    // Safe zone around start: 4x4 for levels 1-2, 2x2 for levels 3+
+    const safeSize = level <= 2 ? 4 : 2;
+
+    // All candidate positions outside the safe zone
+    const cands = [];
+    for (let y = 0; y < ROWS; y++)
+      for (let x = 0; x < COLS; x++)
+        if (x >= safeSize || y >= safeSize) cands.push(flatIdx(x, y));
+
+    // Fisher-Yates shuffle
+    for (let i = cands.length - 1; i > 0; i--) {
+      const j = Math.random() * (i + 1) | 0;
+      const t = cands[i]; cands[i] = cands[j]; cands[j] = t;
+    }
+
+    // Place obstacles one-by-one, reverting if connectivity breaks
+    let placed = 0;
+    for (let ci = 0; ci < cands.length && placed < target; ci++) {
+      const pos = cands[ci];
+      g[pos] = OBSTACLE;
+      if (allConnected(g, 1, 1)) {
+        placed++;
+      } else {
+        g[pos] = EMPTY;
+      }
+    }
+    return g;
+  }
+
+  // ── Level init ─────────────────────────────────────────────────────
+  function startLevel(lvl) {
+    currentLevel = lvl;
+    applyDims(lvl);
+    G = buildGrid(lvl);
+    SD = new Uint8Array(COLS * ROWS); // 0=right,1=left,2=down,3=up
+    px = 1; py = 1;
+    G[flatIdx(px, py)] = PAINTED;
+    SD[flatIdx(px, py)] = 0; // initial direction: right
+    painted = 1;
+    total = 0;
+    for (let i = 0; i < G.length; i++) if (G[i] !== OBSTACLE) total++;
+    dir        = [1, 0];
+    inputQueue = [];
+    lastTick = performance.now();
+    phase = 'play';
+
+    document.getElementById('lvlEl').textContent   = lvl;
+    document.getElementById('tgtEl').textContent   = Math.round(levelTarget(lvl) * 100) + '%';
+    document.getElementById('livesEl').textContent = lvl === 1 ? '—' : '♥'.repeat(lives);
+    document.getElementById('goPanel').classList.add('off');
+    document.getElementById('lcPanel').classList.add('off');
+    document.getElementById('lifePanel').classList.add('off');
+    refreshHUD();
+  }
+
+  function refreshHUD() {
+    const p = (painted / total * 100) | 0;
+    document.getElementById('pctEl').textContent    = p + '%';
+    document.getElementById('barFill').style.width  = p + '%';
+  }
+
+  // ── Game tick (auto-advance, Snake-style) ─────────────────────────
+  function tick() {
+    // Consume queued inputs, skipping 180° reversals, until one is valid
+    while (inputQueue.length > 0) {
+      const next = inputQueue.shift();
+      if (next[0] !== -dir[0] || next[1] !== -dir[1]) {
+        dir = next;
+        break;
+      }
+    }
+
+    const nx = px + dir[0], ny = py + dir[1];
+
+    // Collision: wall, obstacle, or own trail → lose a life or game over
+    const outOfBounds = nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS;
+    const hitTile     = outOfBounds ? EMPTY : G[flatIdx(nx, ny)];
+    if (outOfBounds || hitTile !== EMPTY) {
+      const ratio = painted / total;
+
+      // Pick a funny message based on what was hit
+      const wallQuips    = [
+        "Looks like we just hit a wall!",
+        "That's one way to redecorate...",
+        "The wall said: not today!",
+        "Paint meets concrete. Concrete wins.",
+      ];
+      const nailQuips    = [
+        "You really did not nail it — try again!",
+        "Nailed it! (The wrong way.)",
+        "A bold choice to headbutt a nail.",
+        "That nail was not part of the art.",
+      ];
+      const repaintQuips = [
+        "We said a single coat! You're fired!",
+        "Double-dipping? This isn't a buffet!",
+        "Going over your own work? Classic rookie move.",
+        "The client specifically said ONE coat. ONE.",
+      ];
+
+      let pool;
+      if (outOfBounds)         pool = wallQuips;
+      else if (hitTile === OBSTACLE) pool = nailQuips;
+      else                           pool = repaintQuips;
+
+      const quip = pool[Math.floor(Math.random() * pool.length)];
+
+      if (lives > 0) {
+        lives--;
+        phase = 'life';
+        const heartsLeft = lives > 0 ? '♥'.repeat(lives) : 'none';
+        document.getElementById('lifeTxt').textContent =
+          quip + '  ·  Lives left: ' + heartsLeft;
+        document.getElementById('lifePanel').classList.remove('off');
+      } else {
+        phase = 'over';
+        document.getElementById('goTxt').textContent = quip;
+        document.getElementById('goPanel').classList.remove('off');
+      }
+      return;
+    }
+
+    px = nx; py = ny;
+    const fi = flatIdx(px, py);
+    G[fi]  = PAINTED;
+    // store direction index (matches DIRS order: right=0,left=1,down=2,up=3)
+    SD[fi] = dir[0] === 1 ? 0 : dir[0] === -1 ? 1 : dir[1] === 1 ? 2 : 3;
+    painted++;
+    refreshHUD();
+
+    const ratio = painted / total;
+    if (ratio >= levelTarget(currentLevel)) {
+      phase = 'done';
+      const bonus = 2 + currentLevel; // level 1 = 3, level 2 = 4, ...
+      lives += bonus;
+      const levelQuips = [
+        "Job 50% done — the pro will handle the rest!",          // 1
+        "65% painted. Bob's warming up, slowly.",                 // 2
+        "67% covered. The client is… cautiously optimistic.",     // 3
+        "70% done! Bob took a lunch break for the other 30%.",    // 4
+        "72% painted. We'll call it 'minimalist art'.",           // 5
+        "75% complete. The gap? That's a feature, not a bug.",    // 6
+        "77% done. Bob is getting sweaty.",                       // 7
+        "80% covered. Almost there — don't look at the corners.", // 8
+        "80% done. Bob is basically a professional now.",         // 9
+        "80% painted. Peak Bob. Frame it.",                       // 10
+      ];
+      const quip = levelQuips[currentLevel - 1] || 'Level complete!';
+      document.getElementById('lcTxt').textContent =
+        quip + '  ·  +' + bonus + ' ♥';
+      document.getElementById('lcPanel').classList.remove('off');
+    }
+  }
+
+  // ── Rendering ──────────────────────────────────────────────────────
+  const PAD = Math.max(2, (TILE / 11) | 0); // tile inset for painted / player
+
+  function draw(timestamp) {
+    if (phase === 'play' && timestamp - lastTick >= tickMs(currentLevel)) {
+      lastTick = timestamp;
+      tick();
+    }
+    animT += 0.05;
+
+    // Background
+    ctx.fillStyle = '#080c10';
+    ctx.fillRect(0, 0, CW, CH);
+
+    // Obstacle tiles — drawn as nail heads (bright metallic)
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        if (G[flatIdx(x, y)] !== OBSTACLE) continue;
+
+        const tx = x * TILE, ty = y * TILE;
+        const cx = tx + TILE / 2, cy = ty + TILE / 2;
+        const r  = TILE * 0.37;
+
+        // Tile background — slightly warm dark
+        ctx.fillStyle = '#121c26';
+        ctx.fillRect(tx + 1, ty + 1, TILE - 2, TILE - 2);
+
+        // Drop shadow
+        ctx.beginPath();
+        ctx.arc(cx + 2, cy + 2.5, r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fill();
+
+        // Nail head — steel gray-blue, bright enough to pop
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#6e8fa8';
+        ctx.fill();
+
+        // Outer beveled rim (darker)
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = '#3d6070';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Lathe ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.65, 0, Math.PI * 2);
+        ctx.strokeStyle = '#9abdd0';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Strong specular arc (top-left)
+        ctx.beginPath();
+        ctx.arc(cx - r * 0.18, cy - r * 0.18, r * 0.46, Math.PI * 1.05, Math.PI * 1.8);
+        ctx.strokeStyle = 'rgba(210,238,255,0.80)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Small glint dot
+        ctx.beginPath();
+        ctx.arc(cx - r * 0.44, cy - r * 0.44, r * 0.13, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(235,250,255,0.75)';
+        ctx.fill();
+
+        // Phillips slot
+        const sw = r * 0.52, sh = r * 0.15;
+        ctx.fillStyle = '#0a141e';
+        ctx.fillRect(cx - sw / 2, cy - sh / 2, sw, sh);
+        ctx.fillRect(cx - sh / 2, cy - sw / 2, sh, sw);
+      }
+    }
+
+    // Painted trail — round paint splashes / drops
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const idx = flatIdx(x, y);
+        if (G[idx] !== PAINTED) continue;
+
+        const tcx = x * TILE + TILE / 2;
+        const tcy = y * TILE + TILE / 2;
+
+        // Deterministic per-tile pseudo-random helpers
+        const h1 = (x * 1447 + y * 809)  & 0xffff;
+        const h2 = (x * 631  + y * 1999) & 0xffff;
+        const h3 = (x * 3001 + y * 421)  & 0xffff;
+
+        // Main drop: slightly elliptical, random-ish tilt
+        const rx = TILE * (0.34 + (h1 % 100) / 100 * 0.08);
+        const ry = TILE * (0.34 + (h2 % 100) / 100 * 0.08);
+        const tilt = (h3 % 628) / 100; // 0..2π
+
+        ctx.shadowColor = '#00d4ff';
+        ctx.shadowBlur  = 10;
+
+        ctx.save();
+        ctx.translate(tcx, tcy);
+        ctx.rotate(tilt);
+
+        // Radial gradient: bright centre → transparent edge
+        const rg = ctx.createRadialGradient(
+          -rx * 0.22, -ry * 0.22, 0,
+          0, 0, Math.max(rx, ry)
+        );
+        rg.addColorStop(0,    'rgba(140,245,255,1.00)');
+        rg.addColorStop(0.30, 'rgba(0,220,255,1.00)');
+        rg.addColorStop(0.72, 'rgba(0,170,210,0.90)');
+        rg.addColorStop(1,    'rgba(0,100,160,0.00)');
+
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fillStyle = rg;
+        ctx.fill();
+        ctx.restore();
+
+        ctx.shadowBlur = 0;
+
+        // 2–3 small satellite droplets scattered around the main blob
+        const dropCount = 2 + (h1 % 2);
+        for (let di = 0; di < dropCount; di++) {
+          const da = ((h1 * (di + 3) * 127) & 0xffff) / 0xffff * Math.PI * 2;
+          const dd = TILE * (0.30 + ((h2 * (di + 5) * 83) & 0xffff) / 0xffff * 0.22);
+          const dr = TILE * (0.055 + ((h3 * (di + 7) * 61) & 0xffff) / 0xffff * 0.065);
+          const dx = tcx + Math.cos(da) * dd;
+          const dy = tcy + Math.sin(da) * dd;
+
+          ctx.beginPath();
+          ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(0,210,255,0.70)';
+          ctx.fill();
+        }
+
+        // Specular glint — tiny bright arc top-left of main drop
+        ctx.beginPath();
+        ctx.arc(tcx - rx * 0.28, tcy - ry * 0.28, rx * 0.20, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(210,250,255,0.55)';
+        ctx.fill();
+      }
+    }
+
+    // Grid lines
+    ctx.strokeStyle = '#111a22';
+    ctx.lineWidth   = 0.5;
+    ctx.beginPath();
+    for (let x = 0; x <= COLS; x++) {
+      ctx.moveTo(x * TILE + 0.5, 0);
+      ctx.lineTo(x * TILE + 0.5, CH);
+    }
+    for (let y = 0; y <= ROWS; y++) {
+      ctx.moveTo(0, y * TILE + 0.5);
+      ctx.lineTo(CW, y * TILE + 0.5);
+    }
+    ctx.stroke();
+
+    // Player cursor — realistic paintbrush, tip points in movement direction
+    const pulse      = 0.80 + Math.sin(animT * 3.2) * 0.20;
+    const bCx        = px * TILE + TILE / 2;
+    const bCy        = py * TILE + TILE / 2;
+    const L          = TILE * 0.96;   // total brush length in local coords
+
+    // Local Y: tip is at +tipY (toward motion), butt is at -(L - tipY)
+    const tipY       =  L * 0.26;
+    const bristleH   =  L * 0.28;
+    const ferruleH   =  L * 0.10;
+    const handleH    =  L * 0.54;
+    const ferruleW   =  TILE * 0.22;
+    const handleWBot =  ferruleW * 0.90;   // handle near ferrule
+    const handleWTop =  ferruleW * 0.55;   // tapered butt end
+    const bristleWMid=  ferruleW * 0.80;   // belly of bristle bundle
+    const tipW       =  ferruleW * 0.12;   // point
+
+    const bristleBaseY = tipY - bristleH;
+    const ferruleBaseY = bristleBaseY - ferruleH;
+    const handleTopY   = ferruleBaseY  - handleH;
+    const bristleMidY  = bristleBaseY  + bristleH * 0.42; // belly position
+
+    // Brush points in movement direction
+    const brushAngle = Math.atan2(dir[1], dir[0]) - Math.PI / 2;
+    ctx.save();
+    ctx.translate(bCx, bCy);
+    ctx.rotate(brushAngle);
+
+    // ── Handle (tapered rounded wood) ──
+    ctx.beginPath();
+    // bottom of handle (near ferrule): wide
+    ctx.moveTo(-handleWBot / 2, ferruleBaseY);
+    ctx.lineTo( handleWBot / 2, ferruleBaseY);
+    // taper to top (butt): narrow, with rounded cap
+    ctx.lineTo( handleWTop / 2, handleTopY + handleWTop * 0.5);
+    ctx.arcTo(  handleWTop / 2, handleTopY,
+                0,              handleTopY,
+                handleWTop / 2);
+    ctx.arcTo( -handleWTop / 2, handleTopY,
+               -handleWTop / 2, handleTopY + handleWTop * 0.5,
+                handleWTop / 2);
+    ctx.lineTo(-handleWTop / 2, ferruleBaseY);
+    ctx.closePath();
+    const hg = ctx.createLinearGradient(-ferruleW / 2, 0, ferruleW / 2, 0);
+    hg.addColorStop(0,    '#3b1e08');
+    hg.addColorStop(0.18, '#8b4a18');
+    hg.addColorStop(0.45, '#d08040');
+    hg.addColorStop(0.70, '#b06828');
+    hg.addColorStop(1,    '#3b1e08');
+    ctx.fillStyle = hg;
+    ctx.fill();
+
+    // Wood grain lines on handle
+    ctx.strokeStyle = 'rgba(40,18,4,0.35)';
+    ctx.lineWidth   = 0.7;
+    const grainCount = 4;
+    for (let gi = 0; gi < grainCount; gi++) {
+      const gx = -handleWBot * 0.3 + gi * handleWBot * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(gx, ferruleBaseY - handleH * 0.1);
+      ctx.lineTo(gx * 0.6, handleTopY + handleH * 0.15);
+      ctx.stroke();
+    }
+
+    // ── Ferrule (metallic band with rings) ──
+    ctx.beginPath();
+    ctx.rect(-ferruleW / 2, ferruleBaseY, ferruleW, -ferruleH);
+    const fg = ctx.createLinearGradient(-ferruleW / 2, 0, ferruleW / 2, 0);
+    fg.addColorStop(0,    '#3a4a55');
+    fg.addColorStop(0.20, '#8aaabb');
+    fg.addColorStop(0.45, '#e0f0f8');
+    fg.addColorStop(0.72, '#90aabc');
+    fg.addColorStop(1,    '#3a4a55');
+    ctx.fillStyle = fg;
+    ctx.fill();
+
+    // Ferrule ring lines
+    const fRingY = [0.28, 0.68];
+    ctx.strokeStyle = 'rgba(30,45,55,0.6)';
+    ctx.lineWidth = 0.8;
+    for (const fr of fRingY) {
+      const ry = ferruleBaseY - ferruleH * fr;
+      ctx.beginPath();
+      ctx.moveTo(-ferruleW / 2, ry);
+      ctx.lineTo( ferruleW / 2, ry);
+      ctx.stroke();
+    }
+    // Ferrule highlight
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(-ferruleW * 0.35, ferruleBaseY - ferruleH * 0.15);
+    ctx.lineTo(-ferruleW * 0.35, ferruleBaseY - ferruleH * 0.85);
+    ctx.stroke();
+
+    // ── Bristles (belly shape, loaded with paint) ──
+    ctx.beginPath();
+    ctx.moveTo(-ferruleW / 2, bristleBaseY);
+    // left side curves out to belly then tapers to tip
+    ctx.bezierCurveTo(
+      -bristleWMid / 2, bristleMidY,
+      -tipW * 1.8,      tipY - bristleH * 0.18,
+      0,                tipY
+    );
+    // right side mirror
+    ctx.bezierCurveTo(
+       tipW * 1.8,      tipY - bristleH * 0.18,
+       bristleWMid / 2, bristleMidY,
+       ferruleW / 2,    bristleBaseY
+    );
+    ctx.closePath();
+
+    // Paint fill — deep cyan with slight gradient for wet look
+    const bg = ctx.createLinearGradient(-bristleWMid / 2, bristleBaseY, bristleWMid / 2, bristleBaseY);
+    bg.addColorStop(0,    '#006880');
+    bg.addColorStop(0.30, '#00c8f0');
+    bg.addColorStop(0.55, '#40e8ff');
+    bg.addColorStop(0.80, '#00b8e0');
+    bg.addColorStop(1,    '#006880');
+    ctx.shadowColor = '#00d4ff';
+    ctx.shadowBlur  = Math.round(12 * pulse);
+    ctx.fillStyle   = bg;
+    ctx.fill();
+
+    // Bristle separation lines (individual hairs)
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(0,80,110,0.55)';
+    ctx.lineWidth = 0.6;
+    const hairCount = 5;
+    for (let hi = 1; hi < hairCount; hi++) {
+      const t  = hi / hairCount;
+      const hx = -ferruleW / 2 + t * ferruleW;
+      // taper toward tip
+      const taperedX = hx * (1 - t * 0.8);
+      ctx.beginPath();
+      ctx.moveTo(hx, bristleBaseY);
+      ctx.lineTo(taperedX * 0.5, tipY - bristleH * 0.1);
+      ctx.stroke();
+    }
+
+    // Wet paint sheen on bristles
+    ctx.beginPath();
+    ctx.moveTo(-ferruleW * 0.30, bristleBaseY);
+    ctx.bezierCurveTo(
+      -ferruleW * 0.25, bristleMidY,
+      -tipW * 1.2,      tipY - bristleH * 0.25,
+      0,                tipY - bristleH * 0.05
+    );
+    ctx.strokeStyle = 'rgba(200,250,255,0.40)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Glowing paint droplet at tip
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur  = Math.round(16 * pulse);
+    ctx.beginPath();
+    ctx.arc(0, tipY, tipW * 0.9, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.restore();
+
+    requestAnimationFrame(draw);
+  }
+
+  // ── Input ──────────────────────────────────────────────────────────
+  const KEYMAP = {
+    ArrowUp:    [ 0,-1], ArrowDown:  [ 0, 1],
+    ArrowLeft:  [-1, 0], ArrowRight: [ 1, 0],
+    w: [0,-1], W: [0,-1],
+    s: [0, 1], S: [0, 1],
+    a: [-1, 0], A: [-1, 0],
+    d: [ 1, 0], D: [ 1, 0],
+  };
+
+  document.addEventListener('keydown', e => {
+    const d = KEYMAP[e.key];
+    if (!d) return;
+    e.preventDefault();
+    if (phase !== 'play') return;
+    // Reversal check against the effective direction after queued moves
+    const effective = inputQueue.length > 0 ? inputQueue[inputQueue.length - 1] : dir;
+    if (d[0] === -effective[0] && d[1] === -effective[1]) return;
+    // Limit queue to 3 to avoid stale inputs piling up
+    if (inputQueue.length < 3) inputQueue.push(d);
+  });
+
+  document.getElementById('restartBtn').addEventListener('click', () => {
+    lives = 0;
+    startLevel(1);
+  });
+  document.getElementById('retryBtn').addEventListener('click', () => {
+    startLevel(currentLevel);
+  });
+  document.getElementById('nextBtn').addEventListener('click', () => {
+    startLevel(currentLevel < 10 ? currentLevel + 1 : 10);
+  });
+
+  // ── Go ─────────────────────────────────────────────────────────────
+  startLevel(1);
+  rescale();
+  requestAnimationFrame(draw);
+}());
+</script>
+
+</body>
+</html>
